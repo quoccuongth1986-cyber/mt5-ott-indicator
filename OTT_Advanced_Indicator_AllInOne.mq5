@@ -1,7 +1,6 @@
 //+------------------------------------------------------------------+
-//| OTT Advanced Indicator - Complete All-In-One                     |
+//| OTT Advanced Indicator - Complete All-In-One FIXED                |
 //| Multi-Filter Trading Indicator with Full Signal Generation       |
-//| No external libraries required                                    |
 //+------------------------------------------------------------------+
 
 #property copyright "OTT Trading System"
@@ -23,7 +22,6 @@ input int VMA_Period = 34;
 input int CMO_Period = 9;
 input int Stoch_K = 5;
 input int Stoch_D = 3;
-input int Stoch_Lookback = 14;
 input bool ShowDashboard = true;
 input bool ShowAlerts = true;
 
@@ -170,48 +168,43 @@ int OnCalculate(const int rates_total, const int prev_calculated, const datetime
 }
 
 // ============ EMA Calculation ============
-double CalculateEMA(const double &close[], int period, int shift, int rates_total)
+double CalculateEMA(const double &src[], int period, int shift, int rates_total)
 {
     if (shift >= rates_total - 1)
-        return close[shift];
+        return src[shift];
     
     double ema = 0;
-    double alpha = 2.0 / (period + 1.0);
-    
-    // Calculate SMA for first value
     int sma_count = (shift + period < rates_total) ? period : rates_total - shift;
-    ema = 0;
-    for (int i = shift; i < shift + sma_count; i++)
-        ema += close[i];
-    ema /= sma_count;
     
+    for (int i = shift; i < shift + sma_count; i++)
+        ema += src[i];
+    
+    ema /= sma_count;
     return ema;
 }
 
 // ============ CMO Calculation ============
-double CalculateCMO(const double &close[], int period, int shift, int rates_total)
+double CalculateCMO(const double &src[], int period, int shift, int rates_total)
 {
     double up = 0, down = 0;
     
     for (int i = shift; i < shift + period && i + 1 < rates_total; i++)
     {
-        double diff = close[i] - close[i + 1];
-        
+        double diff = src[i] - src[i + 1];
         if (diff > 0)
             up += diff;
         else
             down += MathAbs(diff);
     }
     
-    double cmo = 0;
-    if ((up + down) != 0)
-        cmo = ((up - down) / (up + down)) * 100;
+    if ((up + down) == 0)
+        return 0;
     
-    return cmo;
+    return ((up - down) / (up + down)) * 100;
 }
 
 // ============ VMA Calculation ============
-double CalculateVMA(const double &close[], int period, double cmo, int shift, int rates_total)
+double CalculateVMA(const double &src[], int period, double cmo, int shift, int rates_total)
 {
     double cmo_abs = MathAbs(cmo) / 100.0;
     if (cmo_abs > 1.0) cmo_abs = 1.0;
@@ -221,12 +214,11 @@ double CalculateVMA(const double &close[], int period, double cmo, int shift, in
     
     for (int i = shift; i < shift + period && i < rates_total; i++)
     {
-        double weight = cmo_abs;
-        sum += close[i] * weight;
-        weights += weight;
+        sum += src[i] * cmo_abs;
+        weights += cmo_abs;
     }
     
-    return (weights > 0) ? sum / weights : close[shift];
+    return (weights > 0) ? sum / weights : src[shift];
 }
 
 // ============ ATR Calculation ============
@@ -234,6 +226,7 @@ double CalculateATR(const double &high[], const double &low[], const double &clo
                     int period, int shift, int rates_total)
 {
     double atr = 0;
+    int count = 0;
     
     for (int i = shift; i < shift + period && i + 1 < rates_total; i++)
     {
@@ -241,9 +234,11 @@ double CalculateATR(const double &high[], const double &low[], const double &clo
                    MathMax(MathAbs(high[i] - close[i + 1]), 
                           MathAbs(low[i] - close[i + 1])));
         atr += tr;
+        count++;
     }
     
-    return atr / period;
+    if (count == 0) return 0;
+    return atr / count;
 }
 
 // ============ ADX Calculation ============
@@ -255,10 +250,11 @@ double CalculateADX(int shift, int rates_total)
     double adx_buffer[];
     ArraySetAsSeries(adx_buffer, true);
     
-    if (CopyBuffer(handle_ADX, 0, shift, 1, adx_buffer) > 0)
-        return adx_buffer[0];
+    int copied = CopyBuffer(handle_ADX, 0, shift, 1, adx_buffer);
+    if (copied <= 0)
+        return 0;
     
-    return 0;
+    return adx_buffer[0];
 }
 
 // ============ Stochastic Signal ============
@@ -271,8 +267,10 @@ STOCH_SIGNAL GetStochasticSignal(int shift, int rates_total)
     ArraySetAsSeries(stoch_k, true);
     ArraySetAsSeries(stoch_d, true);
     
-    if (CopyBuffer(handle_Stoch, 0, shift, 2, stoch_k) <= 0 || 
-        CopyBuffer(handle_Stoch, 1, shift, 2, stoch_d) <= 0)
+    int copied_k = CopyBuffer(handle_Stoch, 0, shift, 2, stoch_k);
+    int copied_d = CopyBuffer(handle_Stoch, 1, shift, 2, stoch_d);
+    
+    if (copied_k <= 0 || copied_d <= 0)
         return STOCH_NEUTRAL;
     
     double k_current = stoch_k[0];
@@ -292,27 +290,33 @@ STOCH_SIGNAL GetStochasticSignal(int shift, int rates_total)
 }
 
 // ============ Candle Type ============
-CANDLE_TYPE GetCandleType(const double &open[], const double &close[], int shift)
+CANDLE_TYPE GetCandleType(const double &open_arr[], const double &close_arr[], int shift)
 {
-    if (close[shift] > open[shift])
+    if (close_arr[shift] > open_arr[shift])
         return BULLISH;
-    else if (close[shift] < open[shift])
+    else if (close_arr[shift] < open_arr[shift])
         return BEARISH;
     else
         return NEUTRAL;
 }
 
-// ============ Swing High ============
-struct SwingPoint {
+// ============ Swing Point Structure ============
+struct SwingPoint
+{
     double price;
     int bar;
 };
 
+// ============ Swing High ============
 SwingPoint GetLastSwingHigh(const double &high[], int lookback, int shift, int rates_total)
 {
-    SwingPoint swing = {0, 0};
+    SwingPoint swing;
+    swing.price = 0;
+    swing.bar = 0;
     
-    for (int i = shift + 2; i < shift + lookback && i + 1 < rates_total; i++)
+    int end_i = MathMin(shift + lookback, rates_total - 1);
+    
+    for (int i = shift + 2; i < end_i - 1; i++)
     {
         if (high[i] > high[i - 1] && high[i] > high[i + 1] && high[i] > swing.price)
         {
@@ -327,9 +331,13 @@ SwingPoint GetLastSwingHigh(const double &high[], int lookback, int shift, int r
 // ============ Swing Low ============
 SwingPoint GetLastSwingLow(const double &low[], int lookback, int shift, int rates_total)
 {
-    SwingPoint swing = {0, 0};
+    SwingPoint swing;
+    swing.price = 0;
+    swing.bar = 0;
     
-    for (int i = shift + 2; i < shift + lookback && i + 1 < rates_total; i++)
+    int end_i = MathMin(shift + lookback, rates_total - 1);
+    
+    for (int i = shift + 2; i < end_i - 1; i++)
     {
         if (low[i] < low[i - 1] && low[i] < low[i + 1] && (swing.price == 0 || low[i] < swing.price))
         {
@@ -342,10 +350,10 @@ SwingPoint GetLastSwingLow(const double &low[], int lookback, int shift, int rat
 }
 
 // ============ Trend Detection ============
-TREND_DIRECTION GetTrend(double ema50, double ema200, double close)
+TREND_DIRECTION GetTrend(double ema50, double ema200, double price)
 {
     double difference = MathAbs(ema50 - ema200);
-    double threshold = close * Sideway_Threshold;
+    double threshold = price * Sideway_Threshold;
     
     if (difference < threshold)
         return SIDEWAY;
@@ -357,21 +365,20 @@ TREND_DIRECTION GetTrend(double ema50, double ema200, double close)
 }
 
 // ============ Volume Filter ============
-bool IsVolumeStrong(const long &vol[], int shift, int rates_total)
+bool IsVolumeStrong(const long &vol_arr[], int shift, int rates_total)
 {
-    long vol_current = vol[shift];
+    long vol_current = vol_arr[shift];
     
     if (vol_current == 0)
         return false;
     
-    double vol_ma = 0;
     int count = MathMin(20, rates_total - shift - 1);
-    
     if (count <= 0)
         return false;
     
+    double vol_ma = 0;
     for (int i = shift; i < shift + count && i < rates_total; i++)
-        vol_ma += vol[i];
+        vol_ma += vol_arr[i];
     
     vol_ma /= count;
     
@@ -379,28 +386,27 @@ bool IsVolumeStrong(const long &vol[], int shift, int rates_total)
 }
 
 // ============ ATR Strong ============
-bool IsATRStrong(const double &high[], const double &low[], const double &close[], 
+bool IsATRStrong(const double &high[], const double &low[], const double &close_arr[], 
                  int shift, int rates_total)
 {
-    double atr = CalculateATR(high, low, close, 14, shift, rates_total);
-    double close_price = close[shift];
+    double atr = CalculateATR(high, low, close_arr, 14, shift, rates_total);
+    double close_price = close_arr[shift];
     
     if (close_price == 0)
         return false;
     
     double atr_percent = atr / close_price;
-    
     return atr_percent > ATR_MinPercent;
 }
 
 // ============ Pullback Detection ============
-bool IsPullback(SwingPoint swing, bool is_uptrend, const double &close[], int shift, int lookback)
+bool IsPullback(SwingPoint swing, bool is_uptrend, const double &close_arr[], int shift, int lookback)
 {
     for (int i = shift; i < shift + lookback; i++)
     {
-        if (is_uptrend && close[i] < swing.price)
+        if (is_uptrend && close_arr[i] < swing.price)
             return true;
-        else if (!is_uptrend && close[i] > swing.price)
+        else if (!is_uptrend && close_arr[i] > swing.price)
             return true;
     }
     
@@ -409,8 +415,8 @@ bool IsPullback(SwingPoint swing, bool is_uptrend, const double &close[], int sh
 
 // ============ Generate Signal ============
 TRADING_SIGNAL GenerateSignal(int shift, int rates_total, TREND_DIRECTION trend,
-                               const double &close[], const double &high[], 
-                               const double &low[], const double &open[])
+                               const double &close_arr[], const double &high[], 
+                               const double &low[], const double &open_arr[])
 {
     // 1. Check Trend
     if (trend == SIDEWAY)
@@ -422,7 +428,7 @@ TRADING_SIGNAL GenerateSignal(int shift, int rates_total, TREND_DIRECTION trend,
         return SIGNAL_NEUTRAL;
     
     // 3. Check ATR
-    if (!IsATRStrong(high, low, close, shift, rates_total))
+    if (!IsATRStrong(high, low, close_arr, shift, rates_total))
         return SIGNAL_NEUTRAL;
     
     // 4. Check Stochastic
@@ -435,15 +441,15 @@ TRADING_SIGNAL GenerateSignal(int shift, int rates_total, TREND_DIRECTION trend,
         return SIGNAL_NEUTRAL;
     
     // 6. Check Candle Confirmation
-    CANDLE_TYPE candle = GetCandleType(open, close, shift);
+    CANDLE_TYPE candle = GetCandleType(open_arr, close_arr, shift);
     
     if (stoch == STOCH_BUY && candle == BULLISH)
     {
         SwingPoint swing = GetLastSwingHigh(high, 50, shift, rates_total);
         
-        if (swing.price > 0 && close[shift] > swing.price)
+        if (swing.price > 0 && close_arr[shift] > swing.price)
         {
-            if (IsPullback(swing, true, close, shift, 5))
+            if (IsPullback(swing, true, close_arr, shift, 5))
                 return SIGNAL_BUY;
         }
     }
@@ -451,9 +457,9 @@ TRADING_SIGNAL GenerateSignal(int shift, int rates_total, TREND_DIRECTION trend,
     {
         SwingPoint swing = GetLastSwingLow(low, 50, shift, rates_total);
         
-        if (swing.price > 0 && close[shift] < swing.price)
+        if (swing.price > 0 && close_arr[shift] < swing.price)
         {
-            if (IsPullback(swing, false, close, shift, 5))
+            if (IsPullback(swing, false, close_arr, shift, 5))
                 return SIGNAL_SELL;
         }
     }
@@ -461,81 +467,8 @@ TRADING_SIGNAL GenerateSignal(int shift, int rates_total, TREND_DIRECTION trend,
     return SIGNAL_NEUTRAL;
 }
 
-// ============ Dashboard Drawing ============
-void DrawDashboard(int rates_total, const double &close[], const double &high[], 
-                   const double &low[], const double &open[], const long &vol[])
-{
-    int y_pos = 20;
-    int x_pos = 20;
-    
-    // Delete old objects
-    ObjectsDeleteAll(0, "DASH_");
-    
-    int shift = 0;
-    
-    // ===== Title =====
-    DrawLabel("DASH_TITLE", "===OTT INDICATOR===", x_pos, y_pos, 12, clrWhite, true);
-    y_pos += 25;
-    
-    // ===== Trend =====
-    double ema50 = EMA50_Buffer[shift];
-    double ema200 = EMA200_Buffer[shift];
-    TREND_DIRECTION trend = GetTrend(ema50, ema200, close[shift]);
-    string trend_name = (trend == UPTREND) ? "UP" : (trend == DOWNTREND) ? "DOWN" : "SIDEWAY";
-    color trend_color = (trend == UPTREND) ? clrBlue : (trend == DOWNTREND) ? clrRed : clrGray;
-    
-    DrawLabel("DASH_TREND", "Trend: " + trend_name, x_pos, y_pos, 11, trend_color);
-    y_pos += 20;
-    
-    // ===== ADX =====
-    double adx = CalculateADX(shift, rates_total);
-    string adx_strength = (adx > 25) ? "Strong" : (adx > 20) ? "Medium" : "Weak";
-    color adx_color = (adx > 25) ? clrLime : (adx > 20) ? clrYellow : clrOrange;
-    
-    DrawLabel("DASH_ADX", "ADX: " + DoubleToString(adx, 1) + " (" + adx_strength + ")", 
-              x_pos, y_pos, 11, adx_color);
-    y_pos += 20;
-    
-    // ===== ATR =====
-    double atr = CalculateATR(high, low, close, 14, shift, rates_total);
-    bool atr_strong = IsATRStrong(high, low, close, shift, rates_total);
-    string atr_status = atr_strong ? "High" : "Low";
-    color atr_color = atr_strong ? clrLime : clrOrange;
-    
-    DrawLabel("DASH_ATR", "ATR: " + DoubleToString(atr, 5) + " (" + atr_status + ")", 
-              x_pos, y_pos, 11, atr_color);
-    y_pos += 20;
-    
-    // ===== Volume =====
-    bool vol_strong = IsVolumeStrong(vol, shift, rates_total);
-    string vol_status = vol_strong ? "High" : "Low";
-    color vol_color = vol_strong ? clrLime : clrOrange;
-    
-    DrawLabel("DASH_VOLUME", "Volume: " + vol_status, x_pos, y_pos, 11, vol_color);
-    y_pos += 20;
-    
-    // ===== Stochastic =====
-    STOCH_SIGNAL stoch = GetStochasticSignal(shift, rates_total);
-    string stoch_name = (stoch == STOCH_BUY) ? "BUY" : (stoch == STOCH_SELL) ? "SELL" : "NEUTRAL";
-    color stoch_color = (stoch == STOCH_BUY) ? clrGreen : (stoch == STOCH_SELL) ? clrRed : clrGray;
-    
-    DrawLabel("DASH_STOCH", "Stochastic: " + stoch_name, x_pos, y_pos, 11, stoch_color);
-    y_pos += 20;
-    
-    // ===== Signal =====
-    TRADING_SIGNAL signal = GenerateSignal(shift, rates_total, trend, close, high, low, open);
-    string signal_name = (signal == SIGNAL_BUY) ? "BUY" : (signal == SIGNAL_SELL) ? "SELL" : "NEUTRAL";
-    color signal_color = (signal == SIGNAL_BUY) ? clrGreen : (signal == SIGNAL_SELL) ? clrRed : clrGray;
-    
-    DrawLabel("DASH_SIGNAL", "Signal: " + signal_name, x_pos, y_pos, 12, signal_color, true);
-    y_pos += 20;
-    
-    // ===== Footer =====
-    DrawLabel("DASH_FOOTER", "==================", x_pos, y_pos, 10, clrGray);
-}
-
 // ============ Draw Label Helper ============
-void DrawLabel(string name, string text, int x, int y, int font_size, color label_color, bool bold = false)
+void DrawLabel(string name, string text, int x, int y, int font_size, color label_color)
 {
     if (ObjectFind(0, name) >= 0)
         ObjectDelete(0, name);
@@ -548,6 +481,78 @@ void DrawLabel(string name, string text, int x, int y, int font_size, color labe
     ObjectSetInteger(0, name, OBJPROP_FONTSIZE, font_size);
     ObjectSetString(0, name, OBJPROP_FONT, "Courier New");
     ObjectSetInteger(0, name, OBJPROP_COLOR, label_color);
+}
+
+// ============ Dashboard Drawing ============
+void DrawDashboard(int rates_total, const double &close_arr[], const double &high[], 
+                   const double &low[], const double &open_arr[], const long &vol_arr[])
+{
+    int y_pos = 20;
+    int x_pos = 20;
+    
+    ObjectsDeleteAll(0, "DASH_");
+    
+    int shift = 0;
+    
+    // Title
+    DrawLabel("DASH_TITLE", "===OTT INDICATOR===", x_pos, y_pos, 12, clrWhite);
+    y_pos += 25;
+    
+    // Trend
+    double ema50 = EMA50_Buffer[shift];
+    double ema200 = EMA200_Buffer[shift];
+    TREND_DIRECTION trend = GetTrend(ema50, ema200, close_arr[shift]);
+    string trend_name = (trend == UPTREND) ? "UP" : (trend == DOWNTREND) ? "DOWN" : "SIDEWAY";
+    color trend_color = (trend == UPTREND) ? clrBlue : (trend == DOWNTREND) ? clrRed : clrGray;
+    
+    DrawLabel("DASH_TREND", "Trend: " + trend_name, x_pos, y_pos, 11, trend_color);
+    y_pos += 20;
+    
+    // ADX
+    double adx = CalculateADX(shift, rates_total);
+    string adx_strength = (adx > 25) ? "Strong" : (adx > 20) ? "Medium" : "Weak";
+    color adx_color = (adx > 25) ? clrLime : (adx > 20) ? clrYellow : clrOrange;
+    
+    DrawLabel("DASH_ADX", "ADX: " + DoubleToString(adx, 1) + " (" + adx_strength + ")", 
+              x_pos, y_pos, 11, adx_color);
+    y_pos += 20;
+    
+    // ATR
+    double atr = CalculateATR(high, low, close_arr, 14, shift, rates_total);
+    bool atr_strong = IsATRStrong(high, low, close_arr, shift, rates_total);
+    string atr_status = atr_strong ? "High" : "Low";
+    color atr_color = atr_strong ? clrLime : clrOrange;
+    
+    DrawLabel("DASH_ATR", "ATR: " + DoubleToString(atr, 5) + " (" + atr_status + ")", 
+              x_pos, y_pos, 11, atr_color);
+    y_pos += 20;
+    
+    // Volume
+    bool vol_strong = IsVolumeStrong(vol_arr, shift, rates_total);
+    string vol_status = vol_strong ? "High" : "Low";
+    color vol_color = vol_strong ? clrLime : clrOrange;
+    
+    DrawLabel("DASH_VOLUME", "Volume: " + vol_status, x_pos, y_pos, 11, vol_color);
+    y_pos += 20;
+    
+    // Stochastic
+    STOCH_SIGNAL stoch = GetStochasticSignal(shift, rates_total);
+    string stoch_name = (stoch == STOCH_BUY) ? "BUY" : (stoch == STOCH_SELL) ? "SELL" : "NEUTRAL";
+    color stoch_color = (stoch == STOCH_BUY) ? clrGreen : (stoch == STOCH_SELL) ? clrRed : clrGray;
+    
+    DrawLabel("DASH_STOCH", "Stochastic: " + stoch_name, x_pos, y_pos, 11, stoch_color);
+    y_pos += 20;
+    
+    // Signal
+    TRADING_SIGNAL signal = GenerateSignal(shift, rates_total, trend, close_arr, high, low, open_arr);
+    string signal_name = (signal == SIGNAL_BUY) ? "BUY" : (signal == SIGNAL_SELL) ? "SELL" : "NEUTRAL";
+    color signal_color = (signal == SIGNAL_BUY) ? clrGreen : (signal == SIGNAL_SELL) ? clrRed : clrGray;
+    
+    DrawLabel("DASH_SIGNAL", "Signal: " + signal_name, x_pos, y_pos, 12, signal_color);
+    y_pos += 20;
+    
+    // Footer
+    DrawLabel("DASH_FOOTER", "==================", x_pos, y_pos, 10, clrGray);
 }
 
 // ============ OnDeinit ============
