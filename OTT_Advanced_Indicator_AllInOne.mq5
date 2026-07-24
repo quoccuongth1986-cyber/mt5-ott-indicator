@@ -1,5 +1,5 @@
 //+------------------------------------------------------------------+
-//| OTT Advanced Indicator - Complete All-In-One FINAL FIX             |
+//| OTT Advanced Indicator - Complete All-In-One FINAL FIXED            |
 //| Multi-Filter Trading Indicator with Full Signal Generation       |
 //+------------------------------------------------------------------+
 
@@ -392,7 +392,7 @@ bool IsATRStrong(const double &high[], const double &low[], const double &close_
     double atr = CalculateATR(high, low, close_arr, 14, shift, rates_total);
     double close_price = close_arr[shift];
     
-    if (close_price == 0)
+    if (close_price <= 0)
         return false;
     
     double atr_percent = atr / close_price;
@@ -400,9 +400,9 @@ bool IsATRStrong(const double &high[], const double &low[], const double &close_
 }
 
 // ============ Pullback Detection ============
-bool IsPullback(SwingPoint swing, bool is_uptrend, const double &close_arr[], int shift, int lookback)
+bool IsPullback(SwingPoint swing, bool is_uptrend, const double &close_arr[], int shift, int lookback, int rates_total)
 {
-    for (int i = shift; i < shift + lookback; i++)
+    for (int i = shift; i < shift + lookback && i < rates_total; i++)
     {
         if (is_uptrend && close_arr[i] < swing.price)
             return true;
@@ -449,7 +449,7 @@ TRADING_SIGNAL GenerateSignal(int shift, int rates_total, TREND_DIRECTION trend,
         
         if (swing.price > 0 && close_arr[shift] > swing.price)
         {
-            if (IsPullback(swing, true, close_arr, shift, 5))
+            if (IsPullback(swing, true, close_arr, shift, 5, rates_total))
                 return SIGNAL_BUY;
         }
     }
@@ -459,7 +459,7 @@ TRADING_SIGNAL GenerateSignal(int shift, int rates_total, TREND_DIRECTION trend,
         
         if (swing.price > 0 && close_arr[shift] < swing.price)
         {
-            if (IsPullback(swing, false, close_arr, shift, 5))
+            if (IsPullback(swing, false, close_arr, shift, 5, rates_total))
                 return SIGNAL_SELL;
         }
     }
