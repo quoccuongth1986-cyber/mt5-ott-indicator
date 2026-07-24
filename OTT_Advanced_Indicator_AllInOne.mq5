@@ -1,5 +1,5 @@
 //+------------------------------------------------------------------+
-//| OTT Advanced Indicator - Complete All-In-One FIXED                |
+//| OTT Advanced Indicator - Complete All-In-One FINAL FIX             |
 //| Multi-Filter Trading Indicator with Full Signal Generation       |
 //+------------------------------------------------------------------+
 
@@ -131,7 +131,7 @@ int OnCalculate(const int rates_total, const int prev_calculated, const datetime
             PlotIndexSetInteger(2, PLOT_LINE_COLOR, clrGray);
         
         // Generate Trading Signal
-        TRADING_SIGNAL signal = GenerateSignal(i, rates_total, current_trend, close, high, low, open);
+        TRADING_SIGNAL signal = GenerateSignal(i, rates_total, current_trend, close, high, low, open, volume);
         
         if (signal == SIGNAL_BUY)
         {
@@ -222,7 +222,7 @@ double CalculateVMA(const double &src[], int period, double cmo, int shift, int 
 }
 
 // ============ ATR Calculation ============
-double CalculateATR(const double &high[], const double &low[], const double &close[], 
+double CalculateATR(const double &high[], const double &low[], const double &close_arr[], 
                     int period, int shift, int rates_total)
 {
     double atr = 0;
@@ -231,8 +231,8 @@ double CalculateATR(const double &high[], const double &low[], const double &clo
     for (int i = shift; i < shift + period && i + 1 < rates_total; i++)
     {
         double tr = MathMax(high[i] - low[i], 
-                   MathMax(MathAbs(high[i] - close[i + 1]), 
-                          MathAbs(low[i] - close[i + 1])));
+                   MathMax(MathAbs(high[i] - close_arr[i + 1]), 
+                          MathAbs(low[i] - close_arr[i + 1])));
         atr += tr;
         count++;
     }
@@ -416,7 +416,7 @@ bool IsPullback(SwingPoint swing, bool is_uptrend, const double &close_arr[], in
 // ============ Generate Signal ============
 TRADING_SIGNAL GenerateSignal(int shift, int rates_total, TREND_DIRECTION trend,
                                const double &close_arr[], const double &high[], 
-                               const double &low[], const double &open_arr[])
+                               const double &low[], const double &open_arr[], const long &vol_arr[])
 {
     // 1. Check Trend
     if (trend == SIDEWAY)
@@ -437,7 +437,7 @@ TRADING_SIGNAL GenerateSignal(int shift, int rates_total, TREND_DIRECTION trend,
         return SIGNAL_NEUTRAL;
     
     // 5. Check Volume
-    if (!IsVolumeStrong(volume, shift, rates_total))
+    if (!IsVolumeStrong(vol_arr, shift, rates_total))
         return SIGNAL_NEUTRAL;
     
     // 6. Check Candle Confirmation
@@ -544,7 +544,7 @@ void DrawDashboard(int rates_total, const double &close_arr[], const double &hig
     y_pos += 20;
     
     // Signal
-    TRADING_SIGNAL signal = GenerateSignal(shift, rates_total, trend, close_arr, high, low, open_arr);
+    TRADING_SIGNAL signal = GenerateSignal(shift, rates_total, trend, close_arr, high, low, open_arr, vol_arr);
     string signal_name = (signal == SIGNAL_BUY) ? "BUY" : (signal == SIGNAL_SELL) ? "SELL" : "NEUTRAL";
     color signal_color = (signal == SIGNAL_BUY) ? clrGreen : (signal == SIGNAL_SELL) ? clrRed : clrGray;
     
