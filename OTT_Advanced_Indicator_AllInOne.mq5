@@ -1,5 +1,5 @@
 //+------------------------------------------------------------------+
-//| OTT Advanced Indicator - Complete All-In-One FINAL FIXED            |
+//| OTT Advanced Indicator - Complete All-In-One FINAL COMPLETE         |
 //| Multi-Filter Trading Indicator with Full Signal Generation       |
 //+------------------------------------------------------------------+
 
