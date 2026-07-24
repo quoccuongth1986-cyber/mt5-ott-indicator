@@ -15,8 +15,8 @@
 // ============ Input Parameters ============
 input int EMA50_Period = 50;
 input int EMA200_Period = 200;
-input double Sideway_Threshold = 0.005;  // 0.5%
-input double ATR_MinPercent = 0.01;      // 1%
+input double Sideway_Threshold = 0.005;
+input double ATR_MinPercent = 0.01;
 input double ADX_Min = 25;
 input double ADX_Weak = 20;
 input int VMA_Period = 34;
@@ -41,9 +41,19 @@ enum STOCH_SIGNAL { STOCH_BUY, STOCH_SELL, STOCH_NEUTRAL };
 enum TRADING_SIGNAL { SIGNAL_BUY, SIGNAL_SELL, SIGNAL_NEUTRAL };
 enum CANDLE_TYPE { BULLISH, BEARISH, NEUTRAL };
 
+int handle_ADX = INVALID_HANDLE;
+int handle_Stoch = INVALID_HANDLE;
+
 // ============ OnInit ============
 int OnInit()
 {
+    // Initialize handles
+    handle_ADX = iADX(Symbol(), Period(), 14);
+    handle_Stoch = iStochastic(Symbol(), Period(), Stoch_K, Stoch_D, 1, MODE_SMA, STO_LOWHIGH);
+    
+    if (handle_ADX == INVALID_HANDLE || handle_Stoch == INVALID_HANDLE)
+        return INIT_FAILED;
+    
     // Initialize buffers
     SetIndexBuffer(0, EMA50_Buffer, INDICATOR_DATA);
     SetIndexBuffer(1, EMA200_Buffer, INDICATOR_DATA);
@@ -128,7 +138,7 @@ int OnCalculate(const int rates_total, const int prev_calculated, const datetime
         if (signal == SIGNAL_BUY)
         {
             Signal_Buffer[i] = low[i] - 50 * Point();
-            Alert_Buffer[i] = 1; // BUY alert
+            Alert_Buffer[i] = 1;
             
             if (i == rates_total - 1 && ShowAlerts)
             {
@@ -138,7 +148,7 @@ int OnCalculate(const int rates_total, const int prev_calculated, const datetime
         else if (signal == SIGNAL_SELL)
         {
             Signal_Buffer[i] = high[i] + 50 * Point();
-            Alert_Buffer[i] = -1; // SELL alert
+            Alert_Buffer[i] = -1;
             
             if (i == rates_total - 1 && ShowAlerts)
             {
@@ -153,8 +163,8 @@ int OnCalculate(const int rates_total, const int prev_calculated, const datetime
     }
     
     // Draw Dashboard
-    if (ShowDashboard)
-        DrawDashboard(rates_total, close);
+    if (ShowDashboard && rates_total > 0)
+        DrawDashboard(rates_total, close, high, low, open, volume);
     
     return rates_total;
 }
@@ -168,20 +178,12 @@ double CalculateEMA(const double &close[], int period, int shift, int rates_tota
     double ema = 0;
     double alpha = 2.0 / (period + 1.0);
     
-    if (shift == rates_total - 1)
-    {
-        // Calculate from SMA
-        ema = 0;
-        for (int i = 0; i < period; i++)
-            ema += close[shift + i];
-        ema /= period;
-    }
-    else
-    {
-        // Use recursive formula
-        double prev_ema = CalculateEMA(close, period, shift + 1, rates_total);
-        ema = alpha * close[shift] + (1 - alpha) * prev_ema;
-    }
+    // Calculate SMA for first value
+    int sma_count = (shift + period < rates_total) ? period : rates_total - shift;
+    ema = 0;
+    for (int i = shift; i < shift + sma_count; i++)
+        ema += close[i];
+    ema /= sma_count;
     
     return ema;
 }
@@ -245,36 +247,32 @@ double CalculateATR(const double &high[], const double &low[], const double &clo
 }
 
 // ============ ADX Calculation ============
-double CalculateADX(const double &high[], const double &low[], int period, int shift, int rates_total)
+double CalculateADX(int shift, int rates_total)
 {
-    double adx_handle = iADX(Symbol(), Period(), period);
-    
-    if (adx_handle == INVALID_HANDLE)
+    if (handle_ADX == INVALID_HANDLE)
         return 0;
     
     double adx_buffer[];
     ArraySetAsSeries(adx_buffer, true);
     
-    if (CopyBuffer(adx_handle, 0, shift, 1, adx_buffer) > 0)
+    if (CopyBuffer(handle_ADX, 0, shift, 1, adx_buffer) > 0)
         return adx_buffer[0];
     
     return 0;
 }
 
 // ============ Stochastic Signal ============
-STOCH_SIGNAL GetStochasticSignal(int k_period, int d_period, int shift, int rates_total)
+STOCH_SIGNAL GetStochasticSignal(int shift, int rates_total)
 {
-    int handle = iStochastic(Symbol(), Period(), k_period, d_period, 1, MODE_SMA, STO_LOWHIGH);
-    
-    if (handle == INVALID_HANDLE)
+    if (handle_Stoch == INVALID_HANDLE)
         return STOCH_NEUTRAL;
     
     double stoch_k[], stoch_d[];
     ArraySetAsSeries(stoch_k, true);
     ArraySetAsSeries(stoch_d, true);
     
-    if (CopyBuffer(handle, 0, shift, 2, stoch_k) <= 0 || 
-        CopyBuffer(handle, 1, shift, 2, stoch_d) <= 0)
+    if (CopyBuffer(handle_Stoch, 0, shift, 2, stoch_k) <= 0 || 
+        CopyBuffer(handle_Stoch, 1, shift, 2, stoch_d) <= 0)
         return STOCH_NEUTRAL;
     
     double k_current = stoch_k[0];
@@ -359,9 +357,9 @@ TREND_DIRECTION GetTrend(double ema50, double ema200, double close)
 }
 
 // ============ Volume Filter ============
-bool IsVolumeStrong(const long &volume[], int shift, int rates_total)
+bool IsVolumeStrong(const long &vol[], int shift, int rates_total)
 {
-    long vol_current = volume[shift];
+    long vol_current = vol[shift];
     
     if (vol_current == 0)
         return false;
@@ -369,8 +367,11 @@ bool IsVolumeStrong(const long &volume[], int shift, int rates_total)
     double vol_ma = 0;
     int count = MathMin(20, rates_total - shift - 1);
     
-    for (int i = shift; i < shift + count; i++)
-        vol_ma += volume[i];
+    if (count <= 0)
+        return false;
+    
+    for (int i = shift; i < shift + count && i < rates_total; i++)
+        vol_ma += vol[i];
     
     vol_ma /= count;
     
@@ -383,6 +384,10 @@ bool IsATRStrong(const double &high[], const double &low[], const double &close[
 {
     double atr = CalculateATR(high, low, close, 14, shift, rates_total);
     double close_price = close[shift];
+    
+    if (close_price == 0)
+        return false;
+    
     double atr_percent = atr / close_price;
     
     return atr_percent > ATR_MinPercent;
@@ -412,7 +417,7 @@ TRADING_SIGNAL GenerateSignal(int shift, int rates_total, TREND_DIRECTION trend,
         return SIGNAL_NEUTRAL;
     
     // 2. Check ADX
-    double adx = CalculateADX(high, low, 14, shift, rates_total);
+    double adx = CalculateADX(shift, rates_total);
     if (adx < ADX_Weak)
         return SIGNAL_NEUTRAL;
     
@@ -421,7 +426,7 @@ TRADING_SIGNAL GenerateSignal(int shift, int rates_total, TREND_DIRECTION trend,
         return SIGNAL_NEUTRAL;
     
     // 4. Check Stochastic
-    STOCH_SIGNAL stoch = GetStochasticSignal(Stoch_K, Stoch_D, shift, rates_total);
+    STOCH_SIGNAL stoch = GetStochasticSignal(shift, rates_total);
     if (stoch == STOCH_NEUTRAL)
         return SIGNAL_NEUTRAL;
     
@@ -457,7 +462,8 @@ TRADING_SIGNAL GenerateSignal(int shift, int rates_total, TREND_DIRECTION trend,
 }
 
 // ============ Dashboard Drawing ============
-void DrawDashboard(int rates_total, const double &close[])
+void DrawDashboard(int rates_total, const double &close[], const double &high[], 
+                   const double &low[], const double &open[], const long &vol[])
 {
     int y_pos = 20;
     int x_pos = 20;
@@ -468,7 +474,7 @@ void DrawDashboard(int rates_total, const double &close[])
     int shift = 0;
     
     // ===== Title =====
-    DrawLabel("DASH_TITLE", "═══ OTT INDICATOR ═══", x_pos, y_pos, 12, clrWhite, true);
+    DrawLabel("DASH_TITLE", "===OTT INDICATOR===", x_pos, y_pos, 12, clrWhite, true);
     y_pos += 25;
     
     // ===== Trend =====
@@ -482,7 +488,7 @@ void DrawDashboard(int rates_total, const double &close[])
     y_pos += 20;
     
     // ===== ADX =====
-    double adx = CalculateADX(high, low, 14, shift, rates_total);
+    double adx = CalculateADX(shift, rates_total);
     string adx_strength = (adx > 25) ? "Strong" : (adx > 20) ? "Medium" : "Weak";
     color adx_color = (adx > 25) ? clrLime : (adx > 20) ? clrYellow : clrOrange;
     
@@ -501,7 +507,7 @@ void DrawDashboard(int rates_total, const double &close[])
     y_pos += 20;
     
     // ===== Volume =====
-    bool vol_strong = IsVolumeStrong(volume, shift, rates_total);
+    bool vol_strong = IsVolumeStrong(vol, shift, rates_total);
     string vol_status = vol_strong ? "High" : "Low";
     color vol_color = vol_strong ? clrLime : clrOrange;
     
@@ -509,7 +515,7 @@ void DrawDashboard(int rates_total, const double &close[])
     y_pos += 20;
     
     // ===== Stochastic =====
-    STOCH_SIGNAL stoch = GetStochasticSignal(Stoch_K, Stoch_D, shift, rates_total);
+    STOCH_SIGNAL stoch = GetStochasticSignal(shift, rates_total);
     string stoch_name = (stoch == STOCH_BUY) ? "BUY" : (stoch == STOCH_SELL) ? "SELL" : "NEUTRAL";
     color stoch_color = (stoch == STOCH_BUY) ? clrGreen : (stoch == STOCH_SELL) ? clrRed : clrGray;
     
@@ -525,7 +531,7 @@ void DrawDashboard(int rates_total, const double &close[])
     y_pos += 20;
     
     // ===== Footer =====
-    DrawLabel("DASH_FOOTER", "═══════════════════", x_pos, y_pos, 10, clrGray);
+    DrawLabel("DASH_FOOTER", "==================", x_pos, y_pos, 10, clrGray);
 }
 
 // ============ Draw Label Helper ============
@@ -548,4 +554,10 @@ void DrawLabel(string name, string text, int x, int y, int font_size, color labe
 void OnDeinit(const int reason)
 {
     ObjectsDeleteAll(0, "DASH_");
+    
+    if (handle_ADX != INVALID_HANDLE)
+        IndicatorRelease(handle_ADX);
+    
+    if (handle_Stoch != INVALID_HANDLE)
+        IndicatorRelease(handle_Stoch);
 }
